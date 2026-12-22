@@ -26,6 +26,7 @@
 #include "display_state.h"
 #include "driver/adc.h"
 #include "esp_adc_cal.h"
+#include "key_stats.h"
 #include "keyboard_output.h"
 #include "web_server.h"
 
