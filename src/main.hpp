@@ -22,6 +22,7 @@
 #include <string>
 
 #include "config_store.h"
+#include "device_info.h"
 #include "display_state.h"
 #include "driver/adc.h"
 #include "esp_adc_cal.h"
