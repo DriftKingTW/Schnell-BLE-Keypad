@@ -744,6 +744,15 @@ void loop() {
             return;
         }
 
+        // Device info request: firmware version, battery and current layout.
+        if (jsonString == "READ_INFO") {
+            Serial.print("\n<<<INFO_BEGIN>>>\n" +
+                         deviceInfoJson(batteryPercentage, currentLayoutIndex,
+                                        currentLayout) +
+                         "\n<<<INFO_END>>>\n");
+            return;
+        }
+
         // Software reset. The S3's native USB has no auto-reset circuit --
         // DTR/RTS are not wired to EN/IO0 the way they are through a USB-UART
         // bridge -- so esptool cannot reboot the board on its own. This gives
@@ -1059,7 +1068,9 @@ void initKeys() {
     Display::setBottom("@" + currentLayout);
 
     EEPROM.write(EEPROM_ADDR_LAYOUT, currentLayoutIndex);
-    Serial.println("Key layout loaded: " + currentLayout);
+    // The configuration tool follows the current layout by this line.
+    Serial.println((String) "Key layout " + currentLayoutIndex +
+                   " loaded: " + currentLayout);
 }
 
 /**

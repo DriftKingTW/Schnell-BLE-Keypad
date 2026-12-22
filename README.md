@@ -101,6 +101,9 @@ esptool.py --chip esp32s3 write_flash 0x0 firmware-merged.bin 0x210000 spiffs.bi
 - **Improv** — provision Wi-Fi credentials over serial.
 - **Serial** — paste a `keyconfig.json` into the serial monitor to update the
   keymap directly.
+- **Device info** — send `READ_INFO` over serial: the firmware version, battery
+  (percent, or `null`) and current layout come back as JSON between
+  `<<<INFO_BEGIN>>>` and `<<<INFO_END>>>`.
 
 ## Releases & CI
 
