@@ -104,6 +104,13 @@ esptool.py --chip esp32s3 write_flash 0x0 firmware-merged.bin 0x210000 spiffs.bi
 - **Device info** — send `READ_INFO` over serial: the firmware version, battery
   (percent, or `null`) and current layout come back as JSON between
   `<<<INFO_BEGIN>>>` and `<<<INFO_END>>>`.
+- **Key usage statistics** — off unless turned on with `STATS_ON`. Counts how
+  often each key and shortcut is used, per layout; no order, no times, and not
+  what macros type. `READ_STATS` returns the counts, `RESET_STATS` starts over
+  and `STATS_OFF` deletes them. All four answer with JSON between
+  `<<<STATS_BEGIN>>>` and `<<<STATS_END>>>`. The counts stay on the keypad and
+  can only be read over USB. Replacing the SPIFFS image, as the web installer
+  does, deletes them and turns counting off.
 
 ## Releases & CI
 

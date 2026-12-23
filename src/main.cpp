@@ -234,6 +234,8 @@ void setup() {
     Serial.println("Loading config files from SPIFFS...");
     configStore.reload();
 
+    KeyStats::begin();
+
     StaticJsonDocument<256> doc;
     String configJSON = loadJSONFileAsString("system");
     deserializeJson(doc, configJSON);
@@ -630,12 +632,20 @@ void encoderExtBoardTask(void *pvParameters) {
                     if (direction.equals("CW")) {
                         if (!isOutputLocked) {
                             kbd().write(rotaryExtRotaryEncoders[0].rotaryCW);
+                            KeyStats::turn(
+                                currentLayoutIndex,
+                                rotaryExtRotaryEncoders[0].rotaryCW,
+                                rotaryExtRotaryEncoders[0].rotaryCWInfo);
                         }
                         Display::setKeyInfo(
                             rotaryExtRotaryEncoders[0].rotaryCWInfo);
                     } else if (direction.equals("CCW")) {
                         if (!isOutputLocked) {
                             kbd().write(rotaryExtRotaryEncoders[0].rotaryCCW);
+                            KeyStats::turn(
+                                currentLayoutIndex,
+                                rotaryExtRotaryEncoders[0].rotaryCCW,
+                                rotaryExtRotaryEncoders[0].rotaryCCWInfo);
                         }
                         Display::setKeyInfo(
                             rotaryExtRotaryEncoders[0].rotaryCCWInfo);
@@ -719,6 +729,8 @@ void i2cTask(void *pvParameters) {
  *
  */
 void loop() {
+    KeyStats::flushIfDue();
+
     // Check every keystroke is pressed or not when connected
     if (keymapsNeedsUpdate) {
         updateKeymaps();
@@ -748,8 +760,26 @@ void loop() {
         if (jsonString == "READ_INFO") {
             Serial.print("\n<<<INFO_BEGIN>>>\n" +
                          deviceInfoJson(batteryPercentage, currentLayoutIndex,
-                                        currentLayout) +
+                                        currentLayout, KeyStats::enabled()) +
                          "\n<<<INFO_END>>>\n");
+            return;
+        }
+
+        // Key usage statistics (see key_stats.h). Every command answers with
+        // the state after it.
+        bool isStatsCommand = true;
+        if (jsonString == "STATS_ON") {
+            KeyStats::enable();
+        } else if (jsonString == "STATS_OFF") {
+            KeyStats::disable();
+        } else if (jsonString == "RESET_STATS") {
+            KeyStats::reset();
+        } else {
+            isStatsCommand = jsonString == "READ_STATS";
+        }
+        if (isStatsCommand) {
+            Serial.print("\n<<<STATS_BEGIN>>>\n" + KeyStats::toJson() +
+                         "\n<<<STATS_END>>>\n");
             return;
         }
 
@@ -758,6 +788,7 @@ void loop() {
         // bridge -- so esptool cannot reboot the board on its own. This gives
         // the host a way to restart it without reaching for the button.
         if (jsonString == "RESET") {
+            KeyStats::flush();
             Serial.println("Restarting...");
             Serial.flush();
             delay(100);
@@ -879,6 +910,11 @@ void loop() {
         }
     }
 
+    // Macro keys fire again on every pass while held, so the statistics need
+    // their press edge, debounced like the switches.
+    static bool macroKeyDown[ROWS][COLS] = {};
+    static unsigned long macroKeyUpAt[ROWS][COLS] = {};
+
     // Keypad scan
     for (int r = 0; r < ROWS; r++) {
         digitalWrite(outputs[r], LOW);  // Setting one row low
@@ -912,6 +948,15 @@ void loop() {
                     }
                 } else if (keyMap[r][c].keyInfo.startsWith("MACRO_")) {
                     // Macro press
+                    if (!macroKeyDown[r][c]) {
+                        macroKeyDown[r][c] = true;
+                        if (!isOutputLocked &&
+                            millis() - macroKeyUpAt[r][c] >= SW_DEBOUNCE_MS) {
+                            KeyStats::macro(
+                                currentLayoutIndex, r * COLS + c,
+                                keyMap[r][c].keyInfo.substring(6).toInt());
+                        }
+                    }
                     macroPressByInfo(keyMap[r][c].keyInfo);
                 } else if (keyMap[r][c].keyInfo.startsWith("TT_")) {
                     // Tap-Toggle press
@@ -927,6 +972,10 @@ void loop() {
                     keyPress(keyMap[r][c]);
                 }
             } else {
+                if (macroKeyDown[r][c]) {
+                    macroKeyDown[r][c] = false;
+                    macroKeyUpAt[r][c] = millis();
+                }
                 if (keyMap[r][c].keyInfo.startsWith("TT_") &&
                     isTemporaryToggled) {
                     tapToggleRelease(tapToggleOrginalLayerIndex);
@@ -1239,6 +1288,18 @@ void resetConfigFiles() {
 }
 
 /**
+ * Place of a key in the matrix, for the statistics. Keys of the extension
+ * boards have none.
+ */
+static byte keyPosition(const Key &key) {
+    const Key *first = &keyMap[0][0];
+    if (&key < first || &key >= first + ROWS * COLS) {
+        return KeyStats::kNoPosition;
+    }
+    return &key - first;
+}
+
+/**
  * Press key
  *
  * @param {Key} key the key to be pressed
@@ -1249,6 +1310,8 @@ void keyPress(Key &key) {
     }
     if (key.state == false && !isOutputLocked) {
         kbd().press(key.keyStroke);
+        KeyStats::keyDown(currentLayoutIndex, keyPosition(key), key.keyStroke,
+                          key.keyInfo);
     }
     key.state = true;
     Display::setKeyInfo(key.keyInfo);
@@ -1262,6 +1325,11 @@ void keyPress(Key &key) {
 void keyRelease(Key &key) {
     if (key.keyInfo == "FN") {
         isFnKeyPressed = false;
+    }
+    if (key.state == true) {
+        // Also while output is locked, or a modifier held when it was turned
+        // on would count as held from then on.
+        KeyStats::keyUp(key.keyStroke);
     }
     if (key.state == true && !isOutputLocked) {
         kbd().release(key.keyStroke);
@@ -1321,10 +1389,13 @@ void emitEncoderTurn(uint8_t keyStroke, const String &info) {
     bool isMacro = info.startsWith("MACRO_");
     if (!isOutputLocked) {
         if (isMacro) {
+            KeyStats::macro(currentLayoutIndex, KeyStats::kNoPosition,
+                            info.substring(6).toInt());
             macroPressByInfo(info);
         } else {
             kbd().release(keyStroke);
             kbd().write(keyStroke);
+            KeyStats::turn(currentLayoutIndex, keyStroke, info);
         }
     }
     if (!isMacro) {
@@ -1559,6 +1630,7 @@ bool getUSBPowerState() {
 void goSleeping() {
     isGoingToSleep = true;
     EEPROM.commit();
+    KeyStats::flush();
     delay(1000);
     // Column pins
     rtc_gpio_pulldown_dis(GPIO_NUM_5);
@@ -1585,6 +1657,7 @@ void goSleeping() {
  */
 void switchBootMode() {
     isSwitchingBootMode = true;
+    KeyStats::flush();
     Serial.println("Resetting...");
     if (bootWiFiMode) {
         WiFi.disconnect();
